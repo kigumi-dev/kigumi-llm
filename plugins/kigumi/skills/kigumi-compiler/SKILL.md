@@ -1,6 +1,6 @@
 ---
 name: kigumi-compiler
-description: Work on the Kigumi compiler repository itself (Go module `kigumi`): lanes, fixtures, tests, diagnostics, reports. Use when changing internal/, std/ or testdata/ in that repository.
+description: "Work on the Kigumi compiler repository itself (Go module `kigumi`): lanes, fixtures, tests, diagnostics, reports. Use when changing internal/, std/ or testdata/ in that repository."
 ---
 
 # Working in the Kigumi compiler repository
