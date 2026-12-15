@@ -1,3 +1,5 @@
 {
-  "name": "kigumi"
+  "name": "kigumi",
+  "version": "0.1.0",
+  "description": "Kigumi (.kg) skills, a rule and a hook that checks edited .kg files with the compiler"
 }

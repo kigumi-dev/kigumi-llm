@@ -8,7 +8,13 @@
   "interface": {
     "displayName": "Kigumi",
     "shortDescription": "Write and fix Kigumi (.kg) code",
+    "longDescription": "Skills for agents that write Kigumi: an API index generated from the compiler's doc comments, the constructs agents carry over from other languages with their Kigumi forms, and the rules for working in the compiler repository. The post-edit check hook is installed separately through hooks.json.",
     "developerName": "hayao",
-    "category": "Developer Tools"
+    "category": "Developer Tools",
+    "capabilities": ["Write Kigumi code", "Fix Kigumi compiler diagnostics"],
+    "defaultPrompt": [
+      "Write a Kigumi program that counts the lines of a file",
+      "Fix the errors that kigumi check reports in this module"
+    ]
   }
 }
