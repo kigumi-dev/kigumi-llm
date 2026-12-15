@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HOOKS = ROOT / ".githooks"
 sys.path.insert(0, str(HOOKS))
-import agent  # noqa: E402
+import agent
 
 PERSON = {"KIGUMI_LLM_HUMAN": "1"}
 CLAUDE = {"CLAUDECODE": "1"}
@@ -39,7 +39,7 @@ class Hooks(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
             f.write(message or "")
         try:
-            return subprocess.run(args + [f.name], env={**base, **env}, capture_output=True, text=True)
+            return subprocess.run([*args, f.name], env={**base, **env}, capture_output=True, text=True, check=False)
         finally:
             os.unlink(f.name)
 

@@ -23,7 +23,7 @@ class HookFormats(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_hook(self, payload, *args):
-        p = subprocess.run([str(HOOK), "post-edit", *args], input=json.dumps(payload), capture_output=True, text=True, env=self.env)
+        p = subprocess.run([str(HOOK), "post-edit", *args], input=json.dumps(payload), capture_output=True, text=True, env=self.env, check=False)
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.loads(p.stdout) if p.stdout.strip() else None
 

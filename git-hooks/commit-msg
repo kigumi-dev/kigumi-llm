@@ -9,7 +9,8 @@ import re
 import sys
 
 TYPES = "fix|add|test|feat|refactor|chore|style|ci|perf|docs|build|revert"
-lines = [l.rstrip() for l in open(sys.argv[1], encoding="utf-8", errors="replace") if not l.startswith("#")]
+with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+    lines = [l.rstrip() for l in f if not l.startswith("#")]
 while lines and not lines[-1]:
     lines.pop()
 errors = []

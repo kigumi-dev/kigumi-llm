@@ -32,13 +32,13 @@ def comment_text(path, line):
         return "doc", s[3:]
     if s.startswith("//"):
         return "line", s[2:]
-    if s.startswith("/*") or s.startswith("*"):
+    if s.startswith(("/*", "*")):
         return "line", s.lstrip("/*")
     return None, None
 
 
 def main():
-    diff = subprocess.run(diff_args(), capture_output=True, text=True).stdout
+    diff = subprocess.run(diff_args(), capture_output=True, text=True, check=False).stdout
     findings = []
     path = None
     new_line = 0
@@ -60,7 +60,8 @@ def main():
     for p, lines in by_file.items():
         run = []
         try:
-            file_lines = open(p, encoding="utf-8", errors="replace").read().splitlines()
+            with open(p, encoding="utf-8", errors="replace") as f:
+                file_lines = f.read().splitlines()
         except OSError:
             file_lines = []
         for n, text in lines + [(10**9, "")]:

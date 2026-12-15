@@ -44,7 +44,7 @@ def ancestry():
         except (OSError, ValueError, IndexError):
             try:
                 out = subprocess.run(["ps", "-o", "ppid=", "-o", "args=", "-p", str(pid)],
-                                     capture_output=True, text=True).stdout.strip()
+                                     capture_output=True, text=True, check=False).stdout.strip()
                 head, _, args = out.partition(" ")
                 ppid = int(head)
             except (OSError, ValueError):

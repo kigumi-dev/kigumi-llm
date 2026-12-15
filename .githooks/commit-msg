@@ -9,14 +9,15 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import agent  # noqa: E402
+import agent
 
 TYPES = "fix|add|test|feat|refactor|chore|style|ci|perf|docs"
 GENERATED = re.compile(r'^(Merge |Revert "|fixup! |squash! |amend! )')
 ASSISTED = re.compile(r"^Assisted-by: [A-Za-z0-9._-]+:[A-Za-z0-9._/-]+( [A-Za-z0-9._-]+)*$")
 EXAMPLE = "`Assisted-by: Claude:claude-opus-5-5`"
 
-lines = [l.rstrip() for l in open(sys.argv[1], encoding="utf-8", errors="replace") if not l.startswith("#")]
+with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+    lines = [l.rstrip() for l in f if not l.startswith("#")]
 while lines and not lines[-1]:
     lines.pop()
 subject = lines[0] if lines else ""

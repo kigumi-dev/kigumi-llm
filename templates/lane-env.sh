@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Source from a lane shell. Override any variable before sourcing.
 : "${ZIG_DIR:=$HOME/.local/share/kigumi/zig/0.17.0}"
 : "${SCRATCH:=${TMPDIR:-/tmp}/kigumi-lane-${KEY:-default}}"

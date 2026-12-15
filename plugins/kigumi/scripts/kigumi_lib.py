@@ -16,7 +16,7 @@ SECTION_KIND = {"Types": "type", "Interfaces": "interface", "Functions": "fn", "
 
 def run(cmd, cwd=None, timeout=60, stdin=None):
     try:
-        p = subprocess.run(cmd, cwd=cwd, input=stdin, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, cwd=cwd, input=stdin, capture_output=True, text=True, timeout=timeout, check=False)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         return 124, "", f"timed out after {timeout}s: {' '.join(map(str, cmd))}"
@@ -65,8 +65,8 @@ def doctor_commit(binary):
         pass
     if key in cache:
         return cache[key]
-    code, out, _ = run([binary, "doctor"], timeout=20)
-    m = re.search(r"^commit:\s+([0-9a-f]{7,40})", out, re.M)
+    _, out, _ = run([binary, "doctor"], timeout=20)
+    m = re.search(r"^commit:\s+([0-9a-f]{7,40})", out, re.MULTILINE)
     commit = m.group(1) if m else None
     cache[key] = commit
     try:
@@ -162,7 +162,7 @@ def parse_doc_markdown(path, rel):
         if line.startswith("## "):
             title = line[3:].strip()
             kind = "method" if title.startswith("Methods of ") else SECTION_KIND.get(title, title.lower())
-        elif line.startswith("### ") or line.startswith("#### "):
+        elif line.startswith(("### ", "#### ")):
             level = 3 if line.startswith("### ") else 4
             name = line[level + 1 :].strip()
             sig, summary = [], []
@@ -174,9 +174,7 @@ def parse_doc_markdown(path, rel):
                     in_code = not in_code
                 elif in_code:
                     sig.append(cur.strip())
-                elif cur.strip() and not summary:
-                    summary.append(cur.strip())
-                elif summary and cur.strip() and not summary[-1].endswith("."):
+                elif cur.strip() and not summary or summary and cur.strip() and not summary[-1].endswith("."):
                     summary.append(cur.strip())
                 j += 1
             signature = " ".join(s for s in sig if not s.startswith("@"))[:200]
@@ -198,7 +196,7 @@ def ambient_types(binary, candidates, timeout=60):
         body = "\n".join(f"    f{i} {name}" for i, name in enumerate(candidates))
         probe = Path(d) / "probe.kg"
         probe.write_text(f"type KigumiLlmProbe = {{\n{body}\n}}\n")
-        code, out, _ = run([binary, "check", "--format", "json", str(probe)], cwd=d, timeout=timeout)
+        _, out, _ = run([binary, "check", "--format", "json", str(probe)], cwd=d, timeout=timeout)
     try:
         diags = json.loads(out).get("diagnostics", [])
     except ValueError:
@@ -251,8 +249,7 @@ def generate_docs(binary, root, out=None, timeout=60):
     entries = [(name, kind, pkg, import_line(pkg, name, kind, ambient), sig, summary, rel) for rel, pkg, kind, name, sig, summary in raw]
     with open(out / "NAMES.tsv", "w") as f:
         f.write("name\tkind\tpackage\timport\tsignature\tsummary\tpage\n")
-        for e in entries:
-            f.write("\t".join(x.replace("\t", " ") for x in e) + "\n")
+        f.writelines("\t".join(x.replace("\t", " ") for x in e) + "\n" for e in entries)
     commit = doctor_commit(binary) or "unknown"
     write_index(out, entries, binary, commit, root)
     try:

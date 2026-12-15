@@ -12,7 +12,7 @@ Agents on these repositories used to start by reading whole conversation logs to
 Write `handoff/<YYYY-MM-DD>-<agent>.md` in the place the repository's AGENTS.md names (default: the private docs directory), at most 100 lines, using `templates/handoff.md` from kigumi-llm:
 
 1. Base: branch, HEAD hash, commits not pushed, whether the tree is dirty and what is staged.
-2. Lanes: name, worktree or remote directory, base commit, state (running / reported / reviewed / merged as <sha>), next step. Put any lane that is finished but not merged first.
+2. Lanes: name, worktree or remote directory, base commit, state (running / reported / reviewed / merged as `<sha>`), next step. Put any lane that is finished but not merged first.
 3. Rulings: id, question, recommended option, `decided-by` (the user's message date and one quoted line), commit that implemented it. A ruling with an empty `decided-by` is not decided; do not implement it.
 4. Do not: actions that were refused or caused trouble in this session.
 5. Leftovers: running processes, temporary and remote directories (with the agent that owns them), cache sizes.

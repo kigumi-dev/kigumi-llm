@@ -13,7 +13,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(root / "plugins/kigumi/scripts"))
-import kigumi_lib as kl  # noqa: E402
+import kigumi_lib as kl
 
 binary, notes = kl.resolve_binary(Path.cwd())
 for n in notes:
@@ -24,7 +24,7 @@ examples = root / "plugins/kigumi/skills/kigumi/examples"
 failed = 0
 for main in sorted(examples.glob("*/*/main.kg")):
     kind = main.parent.parent.name
-    out = subprocess.run([binary, "check", "--format", "json", str(main)], capture_output=True, text=True)
+    out = subprocess.run([binary, "check", "--format", "json", str(main)], capture_output=True, text=True, check=False)
     try:
         codes = {d["code"] for d in json.loads(out.stdout)["diagnostics"] if d["severity"] == "error"}
     except (ValueError, KeyError):

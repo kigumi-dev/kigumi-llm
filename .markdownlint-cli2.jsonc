@@ -1,0 +1,13 @@
+{
+  "config": {
+    "default": true,
+    // Japanese paragraphs have no spaces to wrap at.
+    "MD013": false,
+    "MD024": { "siblings_only": true },
+    // Skills, rules and templates are read by agents and start with front matter or a plain sentence.
+    "MD041": false,
+    // Tables keep GitHub's `|---|` delimiter rows next to padded cells.
+    "MD060": false
+  },
+  "noProgress": true
+}

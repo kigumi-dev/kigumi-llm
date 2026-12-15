@@ -13,13 +13,13 @@ loader.exec_module(kt)
 RC = '''package driver
 
 var pinnedRCCalls = map[string]int{
-	"fixtures":  2,
-	"rt_retain": 10,
+\t"fixtures":  2,
+\t"rt_retain": 10,
 }
 
 var addedAfterBaseline = map[string]bool{
-	"old_one.txtar": true,
-	"gone.txtar":    true,
+\t"old_one.txtar": true,
+\t"gone.txtar":    true,
 }
 '''
 
@@ -50,7 +50,7 @@ class RCRewrite(unittest.TestCase):
             path.write_text(RC)
             changes = [kt.Change("A", "testdata/run/x/new_one.txtar"), kt.Change("D", "testdata/run/x/gone.txtar"),
                        kt.Change("R", "testdata/run/x/renamed.txtar", "testdata/run/x/old_one.txtar")]
-            old, added, removed, renamed = kt.rc_update(d, changes, {"fixtures": 3, "rt_retain": 9}, "HEAD")
+            old, _, _, _ = kt.rc_update(d, changes, {"fixtures": 3, "rt_retain": 9}, "HEAD")
             text = path.read_text()
             self.assertEqual(old, {"fixtures": 2, "rt_retain": 10})
             self.assertIn('"new_one.txtar"', text)

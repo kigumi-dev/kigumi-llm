@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(os.path.realpath(__file__)).parent))
-import kigumi_lib as kl  # noqa: E402
+import kigumi_lib as kl
 
 SHELL_TOOLS = {"bash", "exec_command", "shell", "exec", "local_shell", "run_command", "run_shell_command"}
 PATCH_FILE = re.compile(r"\*\*\* (?:Add|Update) File: (\S+\.kg)\b|\*\*\* Move to: (\S+\.kg)\b")

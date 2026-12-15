@@ -63,7 +63,7 @@ MODE_INPUTS = re.compile(r"^(std/|internal/compiler/|internal/backend/vm/)")
 
 def sh(cmd, repo, env=None, capture=True, timeout=None):
     e = dict(os.environ, **(env or {}))
-    return subprocess.run(cmd, cwd=repo, env=e, capture_output=capture, text=True, timeout=timeout)
+    return subprocess.run(cmd, cwd=repo, env=e, capture_output=capture, text=True, timeout=timeout, check=False)
 
 
 def git(repo, *args):
@@ -99,7 +99,7 @@ def fixture_of(path):
 
 def is_driver_stage(repo, path):
     try:
-        return re.search(r"^stage:\s*driver\b", (Path(repo) / path).read_text(errors="replace"), re.M) is not None
+        return re.search(r"^stage:\s*driver\b", (Path(repo) / path).read_text(errors="replace"), re.MULTILINE) is not None
     except OSError:
         return False
 
@@ -132,7 +132,7 @@ def header_changed(repo, base, path):
     old = sh(["git", "show", f"{base}:{path}"], repo)
     if old.returncode != 0:
         return True
-    pick = lambda t: re.findall(r"^(?:stage|mir):.*$", t, re.M)
+    pick = lambda t: re.findall(r"^(?:stage|mir):.*$", t, re.MULTILINE)
     return pick(old.stdout) != pick((Path(repo) / path).read_text(errors="replace"))
 
 
@@ -168,7 +168,7 @@ def heavy_tests(repo):
     try:
         text = (Path(repo) / ".github/scripts/shard_tests.sh").read_text()
         for var in ("aot_tests", "vm_tests", "all_whole_tests"):
-            m = re.search(rf"^{var}='([^']*)'", text, re.M)
+            m = re.search(rf"^{var}='([^']*)'", text, re.MULTILINE)
             if m:
                 names |= set(m.group(1).split())
     except OSError:
@@ -396,7 +396,7 @@ def run_cmds(repo, cmds, native):
     return 1 if failures else (3 if zero else 0)
 
 
-UNEXPECTED = re.compile(r"--- FAIL: \S+/([^ ]+?)(?:\.txtar)? \(|annot_test\.go:\d+: (\S+?):(\d+): unexpected (error|warning): (.*)$", re.M)
+UNEXPECTED = re.compile(r"--- FAIL: \S+/([^ ]+?)(?:\.txtar)? \(|annot_test\.go:\d+: (\S+?):(\d+): unexpected (error|warning): (.*)$", re.MULTILINE)
 
 
 def annotate(repo, fixture_paths, test_output):
@@ -432,7 +432,7 @@ def rc_update(repo, plan_changes, totals, base):
     added = [Path(c.path).stem for c in plan_changes if c.status == "A" and fixture_of(c.path) and fixture_of(c.path)[0] == "run"]
     removed = [Path(c.path).stem for c in plan_changes if c.status == "D" and fixture_of(c.path) and fixture_of(c.path)[0] == "run"]
     renamed = [(Path(c.old).stem, Path(c.path).stem) for c in plan_changes if c.status == "R" and fixture_of(c.path) and fixture_of(c.path)[0] == "run"]
-    m = re.search(r"(var addedAfterBaseline = map\[string\]bool\{\n)(.*?)(\n\})", text, re.S)
+    m = re.search(r"(var addedAfterBaseline = map\[string\]bool\{\n)(.*?)(\n\})", text, re.DOTALL)
     if not m:
         raise SystemExit(f"cannot find addedAfterBaseline in {RC_FILE}")
     body = m.group(2)
@@ -443,8 +443,8 @@ def rc_update(repo, plan_changes, totals, base):
         if f'"{a}.txtar":' not in body:
             lines.append(f'\t"{a}.txtar": true,')
     text = text[: m.start(2)] + "\n".join(lines) + text[m.end(2):]
-    pm = re.search(r"(var pinnedRCCalls = map\[string\]int\{\n)(.*?)(\n\})", text, re.S)
-    old_pins = dict((k, int(v)) for k, v in re.findall(r'"(\w+)":\s*(\d+)', pm.group(2)))
+    pm = re.search(r"(var pinnedRCCalls = map\[string\]int\{\n)(.*?)(\n\})", text, re.DOTALL)
+    old_pins = {k: int(v) for k, v in re.findall(r'"(\w+)":\s*(\d+)', pm.group(2))}
     new_body = re.sub(r'("(\w+)":\s*)(\d+)', lambda x: x.group(1) + str(totals.get(x.group(2), int(x.group(3)))), pm.group(2))
     text = text[: pm.start(2)] + new_body + text[pm.end(2):]
     path.write_text(text)
@@ -456,7 +456,7 @@ def rc_update(repo, plan_changes, totals, base):
 
 
 def regen(repo, base, args):
-    plan, chs = build_plan(repo, base, False, 0)
+    _, chs = build_plan(repo, base, False, 0)
     before = set(git(repo, "status", "--porcelain").splitlines())
     targets = {}
     skipped = []

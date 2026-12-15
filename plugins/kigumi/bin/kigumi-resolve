@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(os.path.realpath(__file__)).parent.parent / "scripts"))
-import kigumi_lib as kl  # noqa: E402
+import kigumi_lib as kl
 
 cwd = Path.cwd()
 if "--build" in sys.argv[1:]:
