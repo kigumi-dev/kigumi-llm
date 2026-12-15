@@ -3,6 +3,9 @@
 
 A one-line `type: subject`, optionally followed by a blank line and `Assisted-by: AGENT:MODEL`
 trailers. A commit made from inside a coding agent must carry one.
+
+  commit-msg FILE              as git runs it
+  commit-msg --history FILE    check a message already in history, where who wrote it is unknown
 """
 import os
 import re
@@ -16,7 +19,8 @@ GENERATED = re.compile(r'^(Merge |Revert "|fixup! |squash! |amend! )')
 ASSISTED = re.compile(r"^Assisted-by: [A-Za-z0-9._-]+:[A-Za-z0-9._/-]+( [A-Za-z0-9._-]+)*$")
 EXAMPLE = "`Assisted-by: Claude:claude-opus-5-5`"
 
-with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+history = sys.argv[1:2] == ["--history"]
+with open(sys.argv[-1], encoding="utf-8", errors="replace") as f:
     lines = [l.rstrip() for l in f if not l.startswith("#")]
 while lines and not lines[-1]:
     lines.pop()
@@ -51,7 +55,7 @@ for line in body:
     else:
         errors.append(f"no prose body (`{line[:60]}`); only `Assisted-by:` trailers may follow the subject")
 
-who = agent.current()
+who = None if history else agent.current()
 if who and not assisted:
     errors.append(f"committed from inside {who}: end the message with a blank line and {EXAMPLE} (your agent and model)")
 

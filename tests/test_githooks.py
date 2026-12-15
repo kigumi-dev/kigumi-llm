@@ -32,10 +32,10 @@ class Detect(unittest.TestCase):
 
 
 class Hooks(unittest.TestCase):
-    def run_hook(self, name, env, message=None):
+    def run_hook(self, name, env, message=None, *flags):
         base = {k: v for k, v in os.environ.items()
                 if k not in agent.ENV_MARKERS and k not in ("AI_AGENT", "KIGUMI_LLM_HUMAN")}
-        args = [sys.executable, "-I", str(HOOKS / name)]
+        args = [sys.executable, "-I", str(HOOKS / name), *flags]
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
             f.write(message or "")
         try:
@@ -69,6 +69,11 @@ class Hooks(unittest.TestCase):
         self.assert_commit("fix: x\n\nThis explains why.\n", PERSON, False, "no prose body")
         self.assert_commit("fix: x\nAssisted-by: Claude:claude-opus-5-5\n", CLAUDE, False, "blank line")
         self.assert_commit('Revert "fix: x"\n\nAssisted-by: Codex:gpt-6.1-sol\n', CLAUDE, True)
+
+    def test_history_skips_the_agent_rule_only(self):
+        self.assertEqual(self.run_hook("commit-msg", CLAUDE, "docs: x\n", "--history").returncode, 0)
+        r = self.run_hook("commit-msg", CLAUDE, "docs: x\n\nCo-Authored-By: A <a@b.c>\n", "--history")
+        self.assertIn("Co-Authored-By", r.stderr)
 
     def test_pre_push(self):
         self.assertEqual(self.run_hook("pre-push", CLAUDE).returncode, 1)
