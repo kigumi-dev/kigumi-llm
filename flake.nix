@@ -25,11 +25,26 @@
       };
 
       perSystem =
-        { pkgs, self', ... }:
+        {
+          pkgs,
+          self',
+          system,
+          ...
+        }:
         let
           kigumi-llm = pkgs.callPackage ./nix/package.nix { };
         in
         {
+          _module.args.pkgs = import inputs.nixpkgs {
+            inherit system;
+            config.allowUnfreePredicate =
+              p:
+              builtins.elem (inputs.nixpkgs.lib.getName p) [
+                "claude-code"
+                "antigravity-cli"
+              ];
+          };
+
           packages = {
             default = kigumi-llm;
             inherit kigumi-llm;
@@ -46,6 +61,30 @@
             kigumi = pkgs.mkShell {
               packages = [ self'.packages.default ];
               env.CLAUDE_CODE_PLUGIN_DIRS = self'.packages.default.claudePlugin;
+            };
+            # Every tool scripts/check uses, so CI and a local run see the same versions.
+            ci = pkgs.mkShell {
+              packages = with pkgs; [
+                python3
+                git
+                ruff
+                shellcheck
+                markdownlint-cli2
+                typos
+                lychee
+                check-jsonschema
+                actionlint
+                zizmor
+                editorconfig-checker
+                nodejs_24
+                uv
+                go
+                nixfmt-rs
+                claude-code
+                codex
+                gemini-cli
+                antigravity-cli
+              ];
             };
           };
 

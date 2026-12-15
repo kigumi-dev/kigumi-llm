@@ -11,7 +11,7 @@ At session start the agent receives an API index that `kigumi doc` generates fro
 - `codex/`, `omp/`: config templates with an `@KIGUMI_LLM@` placeholder for the install path.
 - `.githooks/`: this repository's own git hooks. `git-hooks/` is for Kigumi checkouts.
 - `scripts/`: the install script and the checks below. `templates/`: AGENTS.md, lane prompt, lane environment and handoff templates for the Kigumi repositories.
-- `nix/`, `flake.nix`: the package, home-manager module and dev shells. `tests/`: unit tests.
+- `nix/`, `flake.nix`: the package, home-manager module and dev shells (`ci` holds every tool `scripts/check` uses). `tests/`: unit tests. `.github/`: CI and Dependabot.
 - `research/`: the investigation behind this repository. It quotes the user, so it is listed in `.git/info/exclude` and never committed.
 
 ## Installing for a user
@@ -111,10 +111,26 @@ kigumi-test regen --annotate    # expectations, //~ annotations, manifest and RC
 
 ## Working on this repository
 
-- Every claim about Kigumi in a skill needs an example under `plugins/kigumi/skills/kigumi/examples/` or a check you ran. After editing skills, run `KIGUMI_BIN=$(kigumi-resolve) scripts/verify-examples`; it checks the good and bad examples against the current compiler.
-- After editing `plugins/kigumi/rules/`, run `scripts/verify-ttsr ~/Git/kigumi/std ~/Git/kigumi/examples ~/Git/exp`; it must report 0 false positives on correct code.
-- After editing hooks or `kigumi-test`, run `python3 -m unittest discover -s tests`. After editing Nix files, run `nix fmt` and `nix flake check`; the flake sees only files git tracks, so `git add` new files first or use `path:`.
-- After editing manifests, run `claude plugin validate ./plugins/kigumi`, `claude plugin validate .`, `gemini extensions validate harness/gemini` and `agy plugin validate harness/antigravity --strict` where those tools exist.
+Run `scripts/check` before every commit. `nix develop .#ci --command scripts/check` gives it every tool at the version CI uses; without Nix it uses the tools on PATH and skips the missing ones (under `CI=true` a missing tool fails). Name groups to run part of it, for example `scripts/check docs skills`. The flake sees only files git tracks, so `git add` new files before the `nix` group.
+
+| Group | What it checks |
+|---|---|
+| `tests` | the unit tests in `tests/`, the syntax of every Python script |
+| `docs` | markdownlint-cli2 (`.markdownlint-cli2.jsonc`), typos, relative links with lychee `--offline`, `.editorconfig` |
+| `scripts` | shellcheck on the sh scripts (found by shebang), ruff (`ruff.toml`), `node --check` on the two TypeScript extensions |
+| `skills` | the Agent Skills spec through `skills-ref` (`agentskills validate`), SKILL.md under 500 lines, the skill list in `nix/home-module.nix`, tracked symlinks |
+| `harness` | `claude plugin validate --strict` (only the warning about `bin/` is accepted, because Claude Code puts `bin/` on PATH), `gemini extensions validate`, `agy plugin validate --strict`, the Codex rules through `codex execpolicy check`, the JSON Schemas from SchemaStore, opencode.ai and charm.land (templates rendered first), JSON syntax, one version across the manifests and `nix/package.nix` |
+| `workflows` | actionlint, zizmor, the Dependabot schema |
+| `commits` | every commit message in history against `.githooks/commit-msg --history` |
+| `nix` | `nix flake check`, nixfmt |
+| `examples` | `scripts/verify-examples` against a kigumi compiler from `KIGUMI_BIN` or `kigumi-resolve`; not in the default set |
+
+The harness validators run with a temporary `HOME`, so they never read or write your own agent config.
+
+CI (`.github/workflows/ci.yml`) runs the default groups in the `ci` dev shell on every push to main, every pull request and every Monday. A second job builds kigumi-dev/kigumi main and runs `examples`, so a language change that breaks a skill example shows up within a week. Actions are pinned to commit SHAs, and Dependabot proposes updates only after a 7-day cooldown.
+
+- Every claim about Kigumi in a skill needs an example under `plugins/kigumi/skills/kigumi/examples/` or a check you ran. After editing skills, run `scripts/check skills examples`.
+- After editing `plugins/kigumi/rules/`, run `scripts/verify-ttsr ~/Git/kigumi/std ~/Git/kigumi/examples ~/Git/exp`; it must report 0 false positives on correct code. CI does not run it, since it needs omp and the three checkouts.
 - Scripts use Python 3 stdlib or POSIX sh only. Hooks stay silent when there is nothing to report and never write to a project directory.
 - Never push or tag. Commits are allowed; follow the rules below.
 
