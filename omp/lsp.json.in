@@ -1,0 +1,10 @@
+{
+  "servers": {
+    "kigumi": {
+      "command": "@KIGUMI_LLM@/plugins/kigumi/bin/kigumi-lsp",
+      "fileTypes": [".kg"],
+      "languageId": "kigumi",
+      "rootMarkers": ["mod.kg", "build.kg", "*.kg", "std"]
+    }
+  }
+}

@@ -1,0 +1,41 @@
+#!/usr/bin/env -S python3 -I
+"""Check the skill examples against the current compiler.
+
+examples/ok/*/main.kg must check cleanly; examples/ng/*/main.kg must report the
+code named on their first line (`// expect: E2199`). Run it after a compiler
+change: a failure means pitfalls.md or diagnostics.md is now wrong.
+"""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(root / "plugins/kigumi/scripts"))
+import kigumi_lib as kl  # noqa: E402
+
+binary, notes = kl.resolve_binary(Path.cwd())
+for n in notes:
+    print(f"note: {n}", file=sys.stderr)
+if not binary:
+    sys.exit("verify-examples: no kigumi binary (set KIGUMI_BIN)")
+examples = root / "plugins/kigumi/skills/kigumi/examples"
+failed = 0
+for main in sorted(examples.glob("*/*/main.kg")):
+    kind = main.parent.parent.name
+    out = subprocess.run([binary, "check", "--format", "json", str(main)], capture_output=True, text=True)
+    try:
+        codes = {d["code"] for d in json.loads(out.stdout)["diagnostics"] if d["severity"] == "error"}
+    except (ValueError, KeyError):
+        codes = {"<no json>"}
+    name = f"{kind}/{main.parent.name}"
+    if kind == "ok":
+        ok = not codes
+        want = "clean"
+    else:
+        want = main.read_text().splitlines()[0].removeprefix("// expect:").strip()
+        ok = want in codes
+    failed += not ok
+    print(f"{'ok  ' if ok else 'FAIL'} {name}: want {want}, got {' '.join(sorted(codes)) or 'clean'}")
+sys.exit(1 if failed else 0)

@@ -1,0 +1,94 @@
+#!/usr/bin/env -S python3 -I
+"""Lint comments on added lines only (Go, Kigumi, C).
+
+usage: lint-comments [--cached | RANGE]     default --cached; RANGE like master..HEAD
+
+Flags: 3+ consecutive comment lines and lines over 150 characters (a Go doc block
+right above a declaration and Kigumi `///` doc comments are exempt: they are the
+source of the generated API docs), document or review references, AI or tool names,
+and TODO markers. Exit 1 when anything is found.
+"""
+import re
+import subprocess
+import sys
+
+EXTS = (".go", ".kg", ".c", ".h")
+DOC_REF = re.compile(r"\b(?:R|L|IMP|GAP|ARG\d?|AUD|CAND|SP|GUI|TUI|STR)-\d+\b|§\s*\d|\bdocs(?:-new)?/|\b\w+\.md\b|\bledger\b|\(v\d+\.\d+ [A-Z]\d+\)")
+AI_NAME = re.compile(r"\b(?:Claude|ChatGPT|GPT-\d|Codex|DeepSeek|Gemini|LLM|AI[- ]generated)\b")
+TODO = re.compile(r"\b(?:TODO|FIXME|XXX)\b")
+DECL = re.compile(r"^\s*(?:func|type|var|const|package|pub\s|fn\s|static\s)")
+
+
+def diff_args():
+    args = sys.argv[1:]
+    if not args or args == ["--cached"]:
+        return ["git", "diff", "--cached", "-U0", "--no-color"]
+    return ["git", "diff", "-U0", "--no-color", args[0]]
+
+
+def comment_text(path, line):
+    s = line.strip()
+    if path.endswith(".kg") and s.startswith("///"):
+        return "doc", s[3:]
+    if s.startswith("//"):
+        return "line", s[2:]
+    if s.startswith("/*") or s.startswith("*"):
+        return "line", s.lstrip("/*")
+    return None, None
+
+
+def main():
+    diff = subprocess.run(diff_args(), capture_output=True, text=True).stdout
+    findings = []
+    path = None
+    new_line = 0
+    added = []
+    for raw in diff.splitlines():
+        if raw.startswith("+++ "):
+            path = raw[6:] if raw.startswith("+++ b/") else None
+            continue
+        m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)", raw)
+        if m:
+            new_line = int(m.group(1))
+            continue
+        if path and path.endswith(EXTS) and raw.startswith("+") and not raw.startswith("+++"):
+            added.append((path, new_line, raw[1:]))
+            new_line += 1
+    by_file = {}
+    for p, n, text in added:
+        by_file.setdefault(p, []).append((n, text))
+    for p, lines in by_file.items():
+        run = []
+        try:
+            file_lines = open(p, encoding="utf-8", errors="replace").read().splitlines()
+        except OSError:
+            file_lines = []
+        for n, text in lines + [(10**9, "")]:
+            kind, body = comment_text(p, text)
+            if kind == "line" and (not run or run[-1] == n - 1):
+                run.append(n)
+                continue
+            if len(run) >= 3:
+                following = file_lines[run[-1]] if run[-1] < len(file_lines) else ""
+                if not (p.endswith(".go") and DECL.match(following)):
+                    findings.append(f"{p}:{run[0]}: {len(run)} consecutive comment lines")
+            run = [n] if kind == "line" else []
+        for n, text in lines:
+            kind, body = comment_text(p, text)
+            if kind is None:
+                continue
+            if kind == "line" and len(text.rstrip()) > 150:
+                findings.append(f"{p}:{n}: comment line over 150 characters")
+            if DOC_REF.search(body):
+                findings.append(f"{p}:{n}: comment cites a document, ledger or review id")
+            if AI_NAME.search(body):
+                findings.append(f"{p}:{n}: comment names an AI or tool")
+            if TODO.search(body):
+                findings.append(f"{p}:{n}: TODO/FIXME marker")
+    for f in findings:
+        print(f)
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

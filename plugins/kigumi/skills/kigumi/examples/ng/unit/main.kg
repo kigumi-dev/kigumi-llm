@@ -1,0 +1,7 @@
+// expect: E100
+fn helper() -> Unit {
+}
+
+fn main() {
+    helper()
+}

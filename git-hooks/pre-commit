@@ -1,0 +1,25 @@
+#!/bin/sh
+# Kigumi pre-commit: keep private paths out, keep Go formatted, keep new comments within the rules.
+# KIGUMI_PRIVATE_PATHS overrides the private-path regex; KIGUMI_SKIP_COMMENT_LINT=1 skips the comment lint.
+set -eu
+here="$(dirname "$(readlink -f "$0")")"
+private="${KIGUMI_PRIVATE_PATHS:-^(docs|docs-new)/|^README\.md$|^mod\.local\.kg$|/mod\.local\.kg$}"
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+bad=$(printf '%s\n' "$staged" | grep -E "$private" || true)
+if [ -n "$bad" ]; then
+  echo "pre-commit: private files are staged:" >&2
+  printf '  %s\n' $bad >&2
+  exit 1
+fi
+gofiles=$(printf '%s\n' "$staged" | grep -E '\.go$' || true)
+if [ -n "$gofiles" ]; then
+  unformatted=$(gofmt -l $gofiles 2>/dev/null || true)
+  if [ -n "$unformatted" ]; then
+    echo "pre-commit: run gofmt on:" >&2
+    printf '  %s\n' $unformatted >&2
+    exit 1
+  fi
+fi
+if [ "${KIGUMI_SKIP_COMMENT_LINT:-}" != 1 ]; then
+  "$here/../scripts/lint-comments" --cached
+fi

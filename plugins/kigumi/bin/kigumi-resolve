@@ -1,0 +1,26 @@
+#!/usr/bin/env -S python3 -I
+"""Print the kigumi binary to use here; --build compiles the current compiler checkout into the cache first."""
+import os
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(os.path.realpath(__file__)).parent.parent / "scripts"))
+import kigumi_lib as kl  # noqa: E402
+
+cwd = Path.cwd()
+if "--build" in sys.argv[1:]:
+    root = kl.git_root(cwd)
+    if not kl.is_kigumi_source(root):
+        sys.exit("kigumi-resolve --build: run it inside a checkout of the Kigumi compiler")
+    try:
+        print(kl.build_from_source(root))
+    except RuntimeError as e:
+        sys.exit(str(e))
+    sys.exit(0)
+binary, notes = kl.resolve_binary(cwd)
+for n in notes:
+    print(f"note: {n}", file=sys.stderr)
+if not binary:
+    sys.exit(1)
+print(binary)

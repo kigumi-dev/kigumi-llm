@@ -1,0 +1,12 @@
+fn apply[F: FnMut[fn(Int) -> Int]](mut f: F) -> Int {
+    f(1) + f(2)
+}
+
+fn main() {
+    let mut count = 0
+    let r = apply((x: Int) => {
+        count = count + 1
+        x
+    })
+    print "${r} ${count}"
+}

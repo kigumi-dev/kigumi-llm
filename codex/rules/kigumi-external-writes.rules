@@ -1,0 +1,13 @@
+# Optional. Ask before commits, tags and pushes; ~/.codex/rules/default.rules allows `git commit`, and the stricter rule wins.
+prefix_rule(
+    pattern = ["git", ["commit", "tag", "push"]],
+    decision = "prompt",
+    justification = "Kigumi repositories need explicit approval for commits, tags and pushes",
+    match = ["git commit -m x", "git tag v1", "git push origin master"],
+)
+prefix_rule(
+    pattern = ["gh", ["pr", "issue", "release"], ["create", "comment", "edit", "close", "reopen", "review", "merge"]],
+    decision = "prompt",
+    justification = "External writes need explicit approval",
+    match = ["gh pr create", "gh issue comment 1"],
+)

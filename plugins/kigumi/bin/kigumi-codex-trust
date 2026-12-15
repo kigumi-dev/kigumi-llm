@@ -1,0 +1,47 @@
+#!/usr/bin/env -S python3 -I
+"""Trust the kigumi-llm hooks Codex sees from the current directory.
+
+Codex skips hooks nobody has trusted, without telling the model. This asks the
+Codex app-server for the hooks it sees here and writes a trust entry
+(hooks.state.<key>.trusted_hash) for the untrusted ones whose command runs
+kigumi_hook.py. Other hooks are left alone. --list only shows them.
+"""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+list_only = "--list" in sys.argv[1:]
+cwd = str(Path.cwd())
+proc = subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+next_id = 0
+
+
+def call(method, params):
+    global next_id
+    next_id += 1
+    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": next_id, "method": method, "params": params}) + "\n")
+    proc.stdin.flush()
+    for line in proc.stdout:
+        msg = json.loads(line)
+        if msg.get("id") == next_id:
+            if "error" in msg:
+                sys.exit(f"{method}: {msg['error']}")
+            return msg["result"]
+    sys.exit(f"codex app-server exited during {method}")
+
+
+try:
+    call("initialize", {"clientInfo": {"name": "kigumi-codex-trust", "version": "1"}})
+    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "initialized"}) + "\n")
+    proc.stdin.flush()
+    hooks = [h for d in call("hooks/list", {"cwds": [cwd]}).get("data", []) for h in d.get("hooks", [])]
+    for h in hooks:
+        ours = "kigumi_hook.py" in json.dumps(h)
+        print(f"{h.get('trustStatus'):10} {'kigumi' if ours else '-':7} {h.get('key')}")
+        if list_only or not ours or h.get("trustStatus") == "trusted" or h.get("isManaged"):
+            continue
+        call("config/value/write", {"keyPath": f"hooks.state.{json.dumps(h['key'])}.trusted_hash", "mergeStrategy": "upsert", "value": h["currentHash"]})
+        print(f"  trusted {h['key']}")
+finally:
+    proc.terminate()

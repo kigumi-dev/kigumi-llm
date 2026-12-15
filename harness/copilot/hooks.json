@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "hooks": {
+    "postToolUse": [
+      { "type": "command", "bash": "./scripts/kigumi_hook.py post-edit --format copilot", "timeoutSec": 120 }
+    ]
+  }
+}

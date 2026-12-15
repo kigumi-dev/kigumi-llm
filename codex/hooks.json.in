@@ -1,0 +1,20 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          { "type": "command", "command": "@KIGUMI_LLM@/plugins/kigumi/scripts/kigumi_hook.py session-start", "timeout": 60, "statusMessage": "kigumi: API index" }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(apply_patch|Edit|Write|exec_command|shell|exec)$",
+        "hooks": [
+          { "type": "command", "command": "@KIGUMI_LLM@/plugins/kigumi/scripts/kigumi_hook.py post-edit", "timeout": 120, "statusMessage": "kigumi check" }
+        ]
+      }
+    ]
+  }
+}

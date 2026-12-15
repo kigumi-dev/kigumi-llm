@@ -1,0 +1,14 @@
+{
+  "name": "kigumi",
+  "version": "0.1.0",
+  "description": "Kigumi (.kg) skills, kigumi lsp, and a hook that checks edited .kg files",
+  "skills": "./skills",
+  "hooks": "./hooks.json",
+  "lspServers": {
+    "kigumi": {
+      "command": "kigumi",
+      "args": ["lsp"],
+      "fileExtensions": { ".kg": "kigumi" }
+    }
+  }
+}

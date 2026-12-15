@@ -1,0 +1,34 @@
+#!/usr/bin/env -S python3 -I
+"""Regenerate the Kigumi API docs from source doc comments and print where they are.
+
+usage: kigumi-doc-index [--root DIR] [--out DIR]
+
+Runs `kigumi doc` for std (and for the module at the root when it has mod.kg),
+then writes INDEX.md (prelude and package overview) and NAMES.tsv (name to
+package, import line and signature) next to the generated pages.
+"""
+import argparse
+import os
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(os.path.realpath(__file__)).parent.parent / "scripts"))
+import kigumi_lib as kl  # noqa: E402
+
+ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+ap.add_argument("--root", default=None, help="project root (default: git root of cwd)")
+ap.add_argument("--out", default=None, help="output directory (default: ~/.cache/kigumi-llm/doc/<hash>)")
+args = ap.parse_args()
+root = Path(args.root) if args.root else (kl.git_root(Path.cwd()) or Path.cwd())
+binary, notes = kl.resolve_binary(root)
+for n in notes:
+    print(f"note: {n}", file=sys.stderr)
+if not binary:
+    sys.exit("kigumi-doc-index: no kigumi binary (set KIGUMI_BIN or put kigumi on PATH)")
+try:
+    out = kl.generate_docs(binary, root, args.out)
+except RuntimeError as e:
+    sys.exit(f"kigumi-doc-index: {e}")
+print(out / "INDEX.md")
+print(out / "NAMES.tsv")

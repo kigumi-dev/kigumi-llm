@@ -1,0 +1,8 @@
+{
+  "name": "kigumi",
+  "version": "0.1.0",
+  "description": "Kigumi language support: skills, kigumi lsp, and a hook that checks edited .kg files",
+  "author": { "name": "hayao" },
+  "keywords": ["kigumi", "lsp", "language"],
+  "hooks": "./hooks/claude-hooks.json"
+}

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://charm.land/crush.json",
+  "lsp": {
+    "kigumi": {
+      "command": "@KIGUMI_LLM@/plugins/kigumi/bin/kigumi-lsp",
+      "filetypes": ["kg"],
+      "root_markers": ["mod.kg", "build.kg"]
+    }
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "name": "kigumi check",
+        "matcher": "^(edit|multiedit|write|bash)$",
+        "command": "@KIGUMI_LLM@/plugins/kigumi/scripts/kigumi_hook.py post-edit --format crush",
+        "timeout": 120
+      }
+    ]
+  }
+}

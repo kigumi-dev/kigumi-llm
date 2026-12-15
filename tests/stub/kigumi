@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stand-in compiler for the tests: one E510 on line 3 of whatever file is checked.
+case "$1" in
+  doctor) echo "commit:     0123456789abcdef0123456789abcdef01234567" ;;
+  check)
+    for a in "$@"; do target=$a; done
+    name=$(basename "$target")
+    printf '{"schemaVersion":1,"tool":"kigumi","diagnostics":[{"severity":"error","code":"E510","message":"`Int` has no field or method `toString`","file":"%s","span":{"start":{"line":3,"column":9}},"help":["write \\"${n}\\""]}]}\n' "$name"
+    exit 1 ;;
+  *) exit 2 ;;
+esac

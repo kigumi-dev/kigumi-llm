@@ -1,0 +1,13 @@
+#!/usr/bin/env -S python3 -I
+"""Refuse a push started from inside a coding agent; only the user pushes kigumi-llm (AGENTS.md)."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import agent  # noqa: E402
+
+who = agent.current()
+if who:
+    print(f"pre-push: refused. This push was started from inside {who}; agents never push this repository. "
+          "Stop and ask the user to push.", file=sys.stderr)
+    sys.exit(1)

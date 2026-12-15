@@ -1,0 +1,35 @@
+#!/usr/bin/env -S python3 -I
+"""Check .kg files or module roots and print errors with help and doc-index lookups.
+
+usage: kigumi-check-brief PATH...
+"""
+import os
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(os.path.realpath(__file__)).parent.parent / "scripts"))
+import kigumi_lib as kl  # noqa: E402
+
+if len(sys.argv) < 2:
+    sys.exit(__doc__)
+cwd = Path.cwd()
+binary, notes = kl.resolve_binary(cwd)
+for n in notes:
+    print(f"note: {n}", file=sys.stderr)
+if not binary:
+    sys.exit("kigumi-check-brief: no kigumi binary")
+names = kl.load_names(kl.doc_dir(kl.git_root(cwd) or cwd))
+status = 0
+for arg in sys.argv[1:]:
+    diags, failure = kl.check(binary, arg, cwd)
+    if failure:
+        print(f"{arg}: {failure}")
+        status = 1
+        continue
+    head, lines = kl.format_diags(diags, [arg] if arg.endswith(".kg") else [], arg, names)
+    print(head)
+    print("\n".join(lines))
+    if any(d.get("severity") == "error" for d in diags):
+        status = 1
+sys.exit(status)

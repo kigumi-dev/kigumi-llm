@@ -1,0 +1,59 @@
+#!/usr/bin/env -S python3 -I
+"""kigumi-llm commit messages (AGENTS.md, "Commits").
+
+A one-line `type: subject`, optionally followed by a blank line and `Assisted-by: AGENT:MODEL`
+trailers. A commit made from inside a coding agent must carry one.
+"""
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import agent  # noqa: E402
+
+TYPES = "fix|add|test|feat|refactor|chore|style|ci|perf|docs"
+GENERATED = re.compile(r'^(Merge |Revert "|fixup! |squash! |amend! )')
+ASSISTED = re.compile(r"^Assisted-by: [A-Za-z0-9._-]+:[A-Za-z0-9._/-]+( [A-Za-z0-9._-]+)*$")
+EXAMPLE = "`Assisted-by: Claude:claude-opus-5-5`"
+
+lines = [l.rstrip() for l in open(sys.argv[1], encoding="utf-8", errors="replace") if not l.startswith("#")]
+while lines and not lines[-1]:
+    lines.pop()
+subject = lines[0] if lines else ""
+errors = []
+
+if not GENERATED.match(subject):
+    if re.match(rf"^({TYPES})\([^)]*\)!?:", subject):
+        errors.append("no scope: write `fix: ...`, not `fix(hook): ...`")
+    elif not re.match(rf"^({TYPES}): [^A-Z\s]", subject):
+        errors.append(f"subject must be `type: lowercase subject` with type one of {TYPES.replace('|', ', ')}")
+    if not subject.isascii():
+        errors.append("subject must be English (ASCII)")
+    if len(subject) > 160:
+        errors.append(f"subject is {len(subject)} characters; keep it under 160")
+
+body = lines[1:]
+if body and body[0]:
+    errors.append("leave a blank line after the subject")
+assisted = []
+for line in body:
+    if not line:
+        continue
+    if re.match(r"(?i)^co-authored-by\s*:", line):
+        errors.append(f"no Co-Authored-By (GitHub shows it as a co-author); use {EXAMPLE}")
+    elif re.match(r"(?i)^claude-session\s*:", line) or "claude.ai/code/session" in line:
+        errors.append("no Claude-Session trailer or session URL")
+    elif ASSISTED.match(line):
+        assisted.append(line)
+    elif line.lower().startswith("assisted-by"):
+        errors.append(f"`{line}`: write `Assisted-by: AGENT:MODEL` with no email or URL, e.g. {EXAMPLE}")
+    else:
+        errors.append(f"no prose body (`{line[:60]}`); only `Assisted-by:` trailers may follow the subject")
+
+who = agent.current()
+if who and not assisted:
+    errors.append(f"committed from inside {who}: end the message with a blank line and {EXAMPLE} (your agent and model)")
+
+if errors:
+    print("commit-msg: " + "\n  ".join(["rejected:"] + errors), file=sys.stderr)
+    sys.exit(1)

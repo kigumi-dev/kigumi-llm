@@ -1,0 +1,33 @@
+#!/usr/bin/env -S python3 -I
+"""Kigumi commit messages: one English line, `type: subject`, no scope, no body, no AI attribution.
+
+Types follow the existing history: fix add test feat refactor chore style ci perf docs build revert.
+KIGUMI_ALLOW_BODY=1 permits a body for the rare commit whose reason the subject cannot carry.
+"""
+import os
+import re
+import sys
+
+TYPES = "fix|add|test|feat|refactor|chore|style|ci|perf|docs|build|revert"
+lines = [l.rstrip() for l in open(sys.argv[1], encoding="utf-8", errors="replace") if not l.startswith("#")]
+while lines and not lines[-1]:
+    lines.pop()
+errors = []
+subject = lines[0] if lines else ""
+if re.match(rf"^({TYPES})\([^)]*\)!?:", subject):
+    errors.append("no scope: write `fix: ...`, not `fix(tls): ...`")
+elif not re.match(rf"^({TYPES}): \S", subject):
+    errors.append(f"subject must start with one of `{TYPES.replace('|', ': ')}: `")
+if not subject.isascii():
+    errors.append("subject must be English (ASCII)")
+if len(subject) > 160:
+    errors.append(f"subject is {len(subject)} characters; keep it under 160 (most are under 100)")
+body = [l for l in lines[1:] if l.strip()]
+attribution = [l for l in body if re.match(r"(?i)^(co-authored-by|generated with|assisted-by|claude-session)\b", l) or "Claude Code" in l]
+if attribution:
+    errors.append("remove AI attribution lines: " + "; ".join(attribution))
+elif body and os.environ.get("KIGUMI_ALLOW_BODY") != "1":
+    errors.append("no body: the history uses one-line messages (KIGUMI_ALLOW_BODY=1 to override)")
+if errors:
+    print("commit-msg: " + "\n            ".join(errors), file=sys.stderr)
+    sys.exit(1)

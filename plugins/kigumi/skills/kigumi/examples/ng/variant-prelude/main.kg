@@ -1,0 +1,9 @@
+// expect: E255
+type Token =
+    | Int(value: Int)
+    | Word(text: String)
+
+fn main() {
+    let t = Word("x")
+    _ = t
+}

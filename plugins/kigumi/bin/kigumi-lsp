@@ -1,0 +1,4 @@
+#!/bin/sh
+# Language servers must keep stdout for the protocol, so resolver notes stay on stderr.
+bin=$("$(dirname "$(readlink -f "$0")")/kigumi-resolve") || exit 1
+exec "$bin" lsp "$@"

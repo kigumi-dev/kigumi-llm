@@ -1,0 +1,8 @@
+{
+  "kigumi": {
+    "command": "${CLAUDE_PLUGIN_ROOT}/bin/kigumi-lsp",
+    "extensionToLanguage": { ".kg": "kigumi" },
+    "restartOnCrash": true,
+    "maxRestarts": 3
+  }
+}

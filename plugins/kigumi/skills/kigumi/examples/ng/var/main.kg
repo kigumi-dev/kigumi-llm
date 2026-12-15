@@ -1,0 +1,5 @@
+// expect: E2199
+fn main() {
+    var i = 0
+    print "${i}"
+}

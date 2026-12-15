@@ -1,0 +1,78 @@
+import map from std/map
+import {Map} from std/map
+import {Box} from std/alloc
+import text from std/text
+
+type Point = {
+    x Int
+    y Int
+}
+
+type Shape =
+    | Circle(radius: Float)
+    | Rect(w: Float, h: Float)
+
+type Counter = {
+    mut n Int
+}
+
+fn Counter.bump(mut self) {
+    self.n = self.n + 1
+}
+
+pure fn area(s: Shape) -> Float {
+    match s {
+        Circle(r) -> 3.0 * r * r
+        Rect(w, h) -> w * h
+    }
+}
+
+fn pair() -> (Int, String) {
+    (1, "one")
+}
+
+type ParseError = | NotANumber(input: String)
+
+fn parse(s: String) -> Result[Int, ParseError] {
+    let n = text.parseInt(s) || fail NotANumber(s)
+    Ok(n)
+}
+
+fn main() -> Void! {
+    let mut total = 0
+    let xs = Array.of(3, 1, 2)
+    let mut i: usize = 0
+    for i < xs.len() {
+        total = total + xs[i]
+        i = i + 1
+    }
+    let mut ys = Array.empty[Int]()
+    ys.push(4)
+    let last = ys.takeAt(ys.len() - 1) || 0
+    let (a, b) = pair()
+    let mut m: Map[String, Int] = map.empty[String, Int]()
+    m.set("k", a)
+    let name = "kigumi"
+    let greet = "hello, ${name}"
+    let joined = greet.concat("!")
+    let maybe: Int? = None
+    let n = maybe || 0
+    let u: u8 = 200
+    let w = u.toInt()
+    let p = Point { x: 1, y: 2 }
+    let mut c = Counter { n: 0 }
+    c.bump()
+    let f = (x: Int) => x + 1
+    let bx = Box.new(5)
+    let mut k = 0
+    match k {
+        0 -> { k = 1 }
+        _ -> {}
+    }
+    if (total & 1) == 0 {
+        print "even"
+    }
+    let v = parse("42") || 0
+    print "${total} ${last} ${b} ${joined} ${n} ${w} ${p.x} ${c.n} ${f(1)} ${area(Circle(1.0))} ${v} \u{41}"
+    _ = bx
+}

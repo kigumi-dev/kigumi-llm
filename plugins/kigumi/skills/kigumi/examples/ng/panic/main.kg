@@ -1,0 +1,4 @@
+// expect: E2123
+fn main() {
+    panic("unreachable")
+}

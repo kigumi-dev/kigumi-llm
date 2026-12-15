@@ -1,0 +1,14 @@
+{
+  "name": "kigumi",
+  "version": "0.1.0",
+  "description": "Kigumi language support: skills for writing and fixing .kg code",
+  "author": { "name": "hayao" },
+  "keywords": ["kigumi", "language"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Kigumi",
+    "shortDescription": "Write and fix Kigumi (.kg) code",
+    "developerName": "hayao",
+    "category": "Developer Tools"
+  }
+}

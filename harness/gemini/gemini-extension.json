@@ -1,0 +1,5 @@
+{
+  "name": "kigumi",
+  "version": "0.1.0",
+  "description": "Kigumi (.kg) skills and a hook that checks edited .kg files with the compiler"
+}

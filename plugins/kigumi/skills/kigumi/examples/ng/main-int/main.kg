@@ -1,0 +1,4 @@
+// expect: E244
+fn main() -> Int {
+    0
+}

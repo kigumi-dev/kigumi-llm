@@ -1,0 +1,15 @@
+{
+  "kigumi": {
+    "SessionStart": [
+      { "type": "command", "command": "./scripts/kigumi_hook.py session-start --format antigravity", "timeout": 60 }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "./scripts/kigumi_hook.py post-edit --format antigravity", "timeout": 120 }
+        ]
+      }
+    ]
+  }
+}

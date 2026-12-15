@@ -1,0 +1,13 @@
+{
+  "name": "kigumi-llm",
+  "description": "Kigumi language support for LLM coding agents: skills, LSP, and a check-after-edit hook",
+  "owner": { "name": "hayao" },
+  "plugins": [
+    {
+      "name": "kigumi",
+      "source": "./plugins/kigumi",
+      "description": "Kigumi skills, kigumi lsp, and a hook that checks edited .kg files against the compiler and the generated API docs",
+      "category": "development"
+    }
+  ]
+}

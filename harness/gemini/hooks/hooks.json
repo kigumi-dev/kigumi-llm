@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "${extensionPath}/scripts/kigumi_hook.py session-start --format gemini", "timeout": 60000 }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          { "type": "command", "command": "${extensionPath}/scripts/kigumi_hook.py post-edit --format gemini", "timeout": 120000 }
+        ]
+      }
+    ]
+  }
+}

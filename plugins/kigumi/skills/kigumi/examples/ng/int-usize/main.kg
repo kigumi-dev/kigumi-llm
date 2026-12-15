@@ -1,0 +1,8 @@
+// expect: E405
+fn main() {
+    let xs = Array.of(1, 2, 3)
+    let mut i = 0
+    for i < xs.len() {
+        i = i + 1
+    }
+}

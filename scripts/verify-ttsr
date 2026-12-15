@@ -1,0 +1,20 @@
+#!/bin/sh
+# Scan correct Kigumi code for TTSR false positives; any match means a rule regex is too broad.
+# usage: scripts/verify-ttsr DIR...   (needs omp on PATH; omp scans one directory per call)
+set -eu
+rule="$(dirname "$(readlink -f "$0")")/../plugins/kigumi/rules/kigumi-foreign-syntax.md"
+[ "$#" -gt 0 ] || { echo "usage: $0 DIR..." >&2; exit 2; }
+status=0
+for dir in "$@"; do
+  omp ttsr scan -r "$rule" --json "$dir" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+hits = [(f["filePath"], r) for f in d["files"] for m in f["matches"] for r in m["matched"]["regex"]]
+for path, regex in hits:
+    print(f"false positive: {sys.argv[1]}/{path}: {regex}")
+scanned = d["summary"]["scannedFiles"]
+print(f"{sys.argv[1]}: {scanned} files scanned, {len(hits)} false positives")
+sys.exit(1 if hits else 0)
+' "$dir" || status=1
+done
+exit $status

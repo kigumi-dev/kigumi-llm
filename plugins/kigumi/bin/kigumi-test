@@ -1,0 +1,575 @@
+#!/usr/bin/env -S python3 -I
+"""Change-based test selection and fixture regeneration for the Kigumi compiler repository.
+
+usage:
+  kigumi-test [--repo DIR] [--base REF] select [--native] [--sample N]
+  kigumi-test [--repo DIR] [--base REF] run    [--native] [--sample N] [--with-heavy] [--dry-run]
+  kigumi-test [--repo DIR] [--base REF] regen  [--dry-run] [--annotate] [--no-rc] [--no-golden] [--no-verify] [--force]
+
+select prints the go test commands that cover the diff between REF (default HEAD) and the
+working tree; run executes them through `go test -json` and fails when a -run pattern matched
+nothing; regen rewrites derived files (expectations, manifest, RC pins, goldens) only for the
+fixtures the diff added or changed. Nothing is committed.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DRIVER = "./internal/toolchain/driver"
+SEM = "./internal/compiler/sem"
+FIXTURE = re.compile(r"^testdata/(parser|sem|mir|fmt|run|oom)/([^/]+)/([^/]+)\.(txtar|kg)$")
+RC_FILE = "internal/toolchain/driver/rc_call_count_test.go"
+EXTRA_HEAVY = ["TestExampleModules", "TestMirDump", "TestFaultInjectionTryFamilyNative", "TestFaultInjectionTryFamilyVM"]
+PACKAGE_CORPUS_TESTS = {
+    SEM: ["TestSemCorpus"],
+    "./internal/compiler/mir/verify": ["TestVerifyCorpus"],
+    "./internal/compiler/mir/plan": ["TestPlanRCCorpus", "TestPlanDirectCorpus"],
+    "./internal/compiler/mir/build": ["TestMirCorpus", "TestMirDump"],
+}
+TXT = "{}.txtar"
+CORPUS = {
+    "parser": [("./internal/compiler/syntax", "TestParserCorpus", TXT), ("./internal/compiler/printer", "TestFormattingKeepsEveryComment", "parser/{}.txtar")],
+    "fmt": [("./internal/compiler/printer", "TestFmtCorpus", TXT), ("./internal/compiler/printer", "TestFormattingKeepsEveryComment", "fmt/{}.txtar")],
+    "sem": [(DRIVER, "TestCorpusOwnershipBeforeVerifier", "sem/{}")],
+    "sem-check": [(SEM, "TestSemCorpus", TXT)],
+    "sem-driver": [(DRIVER, "TestSemDriverFixtures", "{}")],
+    "mir": [("./internal/compiler/mir/build", "TestMirCorpus", TXT)],
+    "run": [(DRIVER, "TestRunCorpusEngines", TXT), (DRIVER, "TestRunCorpusVMCoverage", TXT),
+            (DRIVER, "TestCorpusOwnershipBeforeVerifier", "run/{}"), ("./internal/compiler/mir/verify", "TestVerifyCorpus", TXT),
+            ("./internal/compiler/mir/plan", "TestPlanRCCorpus", TXT), ("./internal/compiler/mir/plan", "TestPlanDirectCorpus", TXT)],
+    "run-native": [(DRIVER, "TestAotCorpus", TXT), (DRIVER, "TestStaticFixturesEmitNatively", TXT), (DRIVER, "TestConstFixturesEmitNatively", TXT)],
+    "oom": [(DRIVER, "TestFaultInjectionTryFamilyVM", "{}")],
+    "oom-native": [(DRIVER, "TestFaultInjectionTryFamilyNative", "{}")],
+}
+UPDATE_TESTS = {"sem-check": (SEM, "TestSemCorpus", TXT), "sem-driver": (DRIVER, "TestSemDriverFixtures", "{}"),
+                "parser": ("./internal/compiler/syntax", "TestParserCorpus", TXT),
+                "fmt": ("./internal/compiler/printer", "TestFmtCorpus", TXT), "mir": ("./internal/compiler/mir/build", "TestMirCorpus", TXT)}
+GOLDENS = [
+    (r"^std/", DRIVER, "TestSemanticOwnersFresh"),
+    (r"^internal/(backend/llgen|compiler/mir)/.*\.go$", DRIVER, "TestIRGolden"),
+    (r"^internal/compiler/mir/plan/.*\.go$", DRIVER, "TestPlanPrintsCapabilityReasons"),
+    (r"^internal/backend/(opdef|llgen)/.*\.go$", "./internal/backend/llgen", "TestStdOpHeaderFresh|TestStdDispatchFresh"),
+    (r"^internal/compiler/syntax/.*\.go$", "./internal/compiler/syntax", "TestViewsFresh"),
+]
+RC_INPUTS = re.compile(r"^(std/|internal/compiler/mir|internal/backend/llgen|internal/backend/runtime)")
+MODE_INPUTS = re.compile(r"^(std/|internal/compiler/|internal/backend/vm/)")
+
+
+def sh(cmd, repo, env=None, capture=True, timeout=None):
+    e = dict(os.environ, **(env or {}))
+    return subprocess.run(cmd, cwd=repo, env=e, capture_output=capture, text=True, timeout=timeout)
+
+
+def git(repo, *args):
+    p = sh(["git", *args], repo)
+    if p.returncode != 0:
+        sys.exit(f"git {' '.join(args)}: {p.stderr.strip()}")
+    return p.stdout
+
+
+class Change:
+    def __init__(self, status, path, old=None):
+        self.status, self.path, self.old = status, path, old
+
+
+def changes(repo, base):
+    out = []
+    for line in git(repo, "diff", "--name-status", "-M", base, "--").splitlines():
+        parts = line.split("\t")
+        st = parts[0][0]
+        if st == "R":
+            out.append(Change("R", parts[2], parts[1]))
+        else:
+            out.append(Change(st, parts[1]))
+    for path in git(repo, "ls-files", "--others", "--exclude-standard").splitlines():
+        out.append(Change("A", path))
+    return out
+
+
+def fixture_of(path):
+    m = FIXTURE.match(path)
+    return (m.group(1), m.group(3)) if m else None
+
+
+def is_driver_stage(repo, path):
+    try:
+        return re.search(r"^stage:\s*driver\b", (Path(repo) / path).read_text(errors="replace"), re.M) is not None
+    except OSError:
+        return False
+
+
+def txtar_sections(text):
+    sections, name, buf = {}, "", []
+    for line in text.splitlines():
+        m = re.match(r"^-- (.+) --$", line)
+        if m:
+            sections[name] = "\n".join(buf)
+            name, buf = m.group(1), []
+        else:
+            buf.append(line)
+    sections[name] = "\n".join(buf)
+    return sections
+
+
+def only_expect_changed(repo, base, path):
+    """True when a modified fixture differs from REF only in its expectation sections."""
+    old = sh(["git", "show", f"{base}:{path}"], repo)
+    if old.returncode != 0:
+        return False
+    a = txtar_sections(old.stdout)
+    b = txtar_sections((Path(repo) / path).read_text(errors="replace"))
+    keys = (set(a) | set(b)) - {k for k in set(a) | set(b) if k.startswith("expect")}
+    return all(a.get(k) == b.get(k) for k in keys)
+
+
+def header_changed(repo, base, path):
+    old = sh(["git", "show", f"{base}:{path}"], repo)
+    if old.returncode != 0:
+        return True
+    pick = lambda t: re.findall(r"^(?:stage|mir):.*$", t, re.M)
+    return pick(old.stdout) != pick((Path(repo) / path).read_text(errors="replace"))
+
+
+def go_graph(repo):
+    fmt = "{{.ImportPath}}\t{{.Dir}}\t{{join .Deps \" \"}}\t{{join .TestImports \" \"}}\t{{join .XTestImports \" \"}}"
+    p = sh(["go", "list", "-e", "-f", fmt, "./..."], repo)
+    if p.returncode != 0:
+        sys.exit(f"go list failed: {p.stderr[-800:]}")
+    pkgs = {}
+    for line in p.stdout.splitlines():
+        ip, d, deps, timp, ximp = (line.split("\t") + ["", "", "", ""])[:5]
+        pkgs[ip] = {"dir": d, "deps": set(deps.split()), "test": set(timp.split()) | set(ximp.split())}
+    return pkgs
+
+
+def affected_packages(repo, pkgs, changed_dirs):
+    by_dir = {v["dir"]: k for k, v in pkgs.items()}
+    changed = {by_dir[d] for d in changed_dirs if d in by_dir}
+    hit = set()
+    for ip, info in pkgs.items():
+        reach = info["deps"] | info["test"]
+        for t in info["test"]:
+            reach |= pkgs.get(t, {}).get("deps", set())
+        if ip in changed or reach & changed:
+            hit.add(ip)
+    module = git(repo, "rev-parse", "--show-toplevel").strip()
+    rel = ("./" + os.path.relpath(pkgs[ip]["dir"], module) for ip in hit)
+    return sorted(r for r in rel if not r.startswith(("./docs", "./tmp")))
+
+
+def heavy_tests(repo):
+    names = set(EXTRA_HEAVY)
+    try:
+        text = (Path(repo) / ".github/scripts/shard_tests.sh").read_text()
+        for var in ("aot_tests", "vm_tests", "all_whole_tests"):
+            m = re.search(rf"^{var}='([^']*)'", text, re.M)
+            if m:
+                names |= set(m.group(1).split())
+    except OSError:
+        names |= {"TestAotCorpus", "TestRunCorpusEngines", "TestRCCallCounts", "TestManifestFresh"}
+    return sorted(names)
+
+
+def std_import_graph(repo):
+    graph = {}
+    for f in (Path(repo) / "std").rglob("*.kg"):
+        pkg = str(f.parent.relative_to(repo))
+        graph.setdefault(pkg, set()).update(re.findall(r"from\s+(std/[\w/]+)", f.read_text(errors="replace")))
+    return graph
+
+
+def fixtures_importing(repo, std_pkgs):
+    graph = std_import_graph(repo)
+    closure = set(std_pkgs)
+    grew = True
+    while grew:
+        grew = False
+        for pkg, imports in graph.items():
+            if pkg not in closure and imports & closure:
+                closure.add(pkg)
+                grew = True
+    found = []
+    for kind in ("sem", "run", "mir"):
+        for f in (Path(repo) / "testdata" / kind).rglob("*.txtar"):
+            if set(re.findall(r"from\s+(std/[\w/]+)", f.read_text(errors="replace"))) & closure:
+                found.append((kind, f.stem, str(f.relative_to(repo))))
+    return found
+
+
+def sample(repo, kind, n, salt=""):
+    files = sorted((Path(repo) / "testdata" / kind).rglob("*.txtar"))
+    by_group = {}
+    for f in files:
+        by_group.setdefault(f.parent.name, []).append(f)
+    picked = []
+    for group, items in sorted(by_group.items()):
+        items.sort(key=lambda f: hashlib.sha256((salt + f.stem).encode()).hexdigest())
+        picked.append(items[0])
+    rest = sorted((f for f in files if f not in picked), key=lambda f: hashlib.sha256((salt + f.stem).encode()).hexdigest())
+    picked += rest[: max(0, n - len(picked))]
+    return [(kind, f.stem, str(f.relative_to(repo))) for f in picked[: max(n, len(by_group))]]
+
+
+def level_pattern(test, name_fmt, bases):
+    levels = name_fmt.split("/")
+    pat = [f"^{test}$"]
+    for lv in levels[:-1]:
+        pat.append(f"^{re.escape(lv)}$")
+    last = levels[-1]
+    pat.append("^(" + "|".join(re.escape(last.format(b)) for b in sorted(set(bases))) + ")$")
+    return "/".join(pat)
+
+
+class Plan:
+    def __init__(self):
+        self.runs = {}
+        self.packages = []
+        self.required = []
+        self.notes = []
+        self.extra = set()
+
+    def add(self, key, bases):
+        if bases:
+            self.runs.setdefault(key, set()).update(bases)
+
+
+def build_plan(repo, base, native, n_sample):
+    plan = Plan()
+    chs = changes(repo, base)
+    fixture_changes = [(c, fixture_of(c.path), fixture_of(c.old) if c.old else None) for c in chs]
+    go_dirs, std_pkgs, broad = set(), set(), False
+    for c in chs:
+        if c.path.endswith(".go"):
+            go_dirs.add(str((Path(repo) / c.path).parent.resolve()))
+        elif c.path.startswith("std/") and c.path.endswith(".kg"):
+            std_pkgs.add(str(Path(c.path).parent))
+        if re.match(r"^internal/(compiler|backend)/.*\.go$", c.path) and not c.path.endswith("_test.go"):
+            broad = True
+    for c, fx, old in fixture_changes:
+        if not fx or c.status == "D":
+            continue
+        kind, b = fx
+        if kind == "sem":
+            plan.add(("sem-driver" if is_driver_stage(repo, c.path) else "sem-check"), [b])
+            plan.add("sem", [b])
+        elif kind == "run":
+            plan.add("run", [b])
+            if native:
+                plan.add("run-native", [b])
+        elif kind == "oom":
+            plan.add("oom", [b])
+            if native:
+                plan.add("oom-native", [b])
+        else:
+            plan.add(kind, [b])
+    if std_pkgs:
+        if any(p == "std/prelude" for p in std_pkgs):
+            plan.notes.append("std/prelude changed: every program reads it, so a corpus sample stands in for the full corpus")
+            broad = True
+        else:
+            hits = fixtures_importing(repo, std_pkgs)
+            for kind, b, path in hits:
+                plan.add("run" if kind == "run" else ("mir" if kind == "mir" else ("sem-driver" if is_driver_stage(repo, path) else "sem-check")), [b])
+            plan.notes.append(f"std change reaches {len(hits)} fixtures through imports of {', '.join(sorted(std_pkgs))}")
+    if broad and n_sample:
+        salt = git(repo, "rev-parse", "HEAD").strip()
+        for kind, b, path in sample(repo, "run", n_sample, salt):
+            plan.add("run", [b])
+        for kind, b, path in sample(repo, "sem", n_sample, salt):
+            plan.add("sem-driver" if is_driver_stage(repo, path) else "sem-check", [b])
+        plan.notes.append(f"compiler change: a deterministic sample of about {n_sample} run and {n_sample} sem fixtures (every group at least once)")
+    if go_dirs:
+        plan.packages = affected_packages(repo, go_graph(repo), go_dirs)
+    if any(fx and (c.status in "ADR" or (fx[0] == "sem" and c.status == "M" and header_changed(repo, base, c.path))) for c, fx, _ in fixture_changes) or any(MODE_INPUTS.match(c.path) for c in chs):
+        plan.required.append(("TestManifestFresh", "fixtures were added, moved or removed, or the VM verdict may have changed"))
+    if any(fx and fx[0] == "run" for c, fx, _ in fixture_changes) or any(RC_INPUTS.match(c.path) for c in chs):
+        plan.required.append(("TestRCCallCounts", "run fixtures or code generation changed; the pins are corpus totals"))
+    if any(fx and fx[0] == "oom" for c, fx, _ in fixture_changes) or any(c.path == "testdata/manifest.json" for c in chs):
+        plan.extra |= {(DRIVER, "TestManifestConsistency"), (DRIVER, "TestEveryTryFunctionHasATwoCallSweep")}
+    return plan, chs
+
+
+def commands(repo, plan, native, with_heavy):
+    cmds = []
+    groups = {}
+    for key, bases in sorted(plan.runs.items()):
+        for pkg, test, fmt in CORPUS[key]:
+            groups.setdefault((pkg, fmt, tuple(sorted(bases))), []).append(test)
+    for (pkg, fmt, bases), tests in sorted(groups.items()):
+        tests = sorted(set(tests))
+        pattern = level_pattern("(" + "|".join(tests) + ")" if len(tests) > 1 else tests[0], fmt, bases)
+        cmds.append({"pkg": pkg, "args": ["-run", pattern], "expect": [(t, fmt, set(bases)) for t in tests]})
+    for pkg, test in sorted(plan.extra):
+        cmds.append({"pkg": pkg, "args": ["-run", f"^{test}$"], "expect": []})
+    heavy = heavy_tests(repo)
+    plain = [p for p in plan.packages if p not in PACKAGE_CORPUS_TESTS and p != DRIVER]
+    if plain:
+        cmds.append({"pkg": " ".join(plain), "args": [], "expect": []})
+    for pkg in [p for p in plan.packages if p in PACKAGE_CORPUS_TESTS or p == DRIVER]:
+        skip = list(PACKAGE_CORPUS_TESTS.get(pkg, [])) + (heavy if pkg == DRIVER else [])
+        cmds.append({"pkg": pkg, "args": ["-skip", "^(" + "|".join(sorted(set(skip))) + ")$"], "expect": []})
+    if with_heavy:
+        for test, _ in plan.required:
+            cmds.append({"pkg": DRIVER, "args": ["-run", f"^{test}$"], "expect": [], "timeout": "45m"})
+    return cmds
+
+
+def go_test_argv(c, native):
+    return ["go", "test", "-json", "-vet=off", "-timeout", c.get("timeout", "30m"), *c["pkg"].split(), *c["args"]]
+
+
+def test_env(native):
+    env = {"GOFLAGS": os.environ.get("GOFLAGS", "-p=4")}
+    if not native:
+        env["KIGUMI_TEST_NO_CC"] = "1"
+    return env
+
+
+def print_plan(plan, cmds, native):
+    for n in plan.notes:
+        print(f"# {n}")
+    if not cmds:
+        print("# nothing to run for this diff")
+    env = " ".join(f"{k}={v}" for k, v in test_env(native).items())
+    for c in cmds:
+        argv = go_test_argv(c, native)
+        print(env + " " + " ".join(a if re.fullmatch(r"[\w./=:-]+", a) else "'" + a + "'" for a in argv))
+    for test, why in plan.required:
+        print(f"# not run (whole corpus, pass --with-heavy): {test}: {why}")
+
+
+def run_cmds(repo, cmds, native):
+    state = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "kigumi-llm" / "test"
+    state.mkdir(parents=True, exist_ok=True)
+    log = state / time.strftime("%Y%m%d-%H%M%S.jsonl")
+    failures, zero, durations = [], [], []
+    with open(log, "w") as lf:
+        for c in cmds:
+            argv = go_test_argv(c, native)
+            print("$ " + " ".join(argv), flush=True)
+            p = subprocess.Popen(argv, cwd=repo, env=dict(os.environ, **test_env(native)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            ran, outputs, results = {}, {}, {}
+            for line in p.stdout:
+                lf.write(line)
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    outputs.setdefault("(build)", []).append(line)
+                    continue
+                name = ev.get("Test")
+                act = ev.get("Action")
+                if name and act == "run":
+                    ran[name] = True
+                if act == "output":
+                    outputs.setdefault(name or "(package)", []).append(ev.get("Output", ""))
+                if name and act in ("pass", "fail", "skip"):
+                    results[name] = act
+                    if "/" not in name and ev.get("Elapsed") is not None:
+                        durations.append((ev["Elapsed"], c["pkg"], name))
+            p.wait()
+            for name, act in results.items():
+                if act == "fail" and not any(r.startswith(name + "/") and results[r] == "fail" for r in results):
+                    failures.append((c["pkg"], name, "".join(outputs.get(name, []))[-2500:]))
+            if p.returncode != 0 and not any(f[0] == c["pkg"] for f in failures):
+                failures.append((c["pkg"], "(build or package)", "".join(outputs.get("(build)", []) + outputs.get("(package)", []))[-2500:]))
+            for test, fmt, bases in c["expect"]:
+                if fmt is None:
+                    continue
+                top = [n for n in ran if n == test]
+                subs = [n for n in ran if n.startswith(test + "/")]
+                if not top or not subs:
+                    zero.append((c["pkg"], test, sorted(bases)[:5]))
+    print()
+    for pkg, name, out in failures:
+        print(f"FAIL {pkg} {name}\n{out.rstrip()}\n")
+    for pkg, test, bases in zero:
+        print(f"MATCHED NOTHING {pkg} {test} for {', '.join(bases)} (wrong test name or fixture id?)")
+    for el, pkg, name in sorted(durations, reverse=True)[:8]:
+        print(f"{el:7.1f}s {pkg} {name}")
+    print(f"log: {log}")
+    return 1 if failures else (3 if zero else 0)
+
+
+UNEXPECTED = re.compile(r"--- FAIL: \S+/([^ ]+?)(?:\.txtar)? \(|annot_test\.go:\d+: (\S+?):(\d+): unexpected (error|warning): (.*)$", re.M)
+
+
+def annotate(repo, fixture_paths, test_output):
+    """Append `//~ KIND message` to the lines the sem corpus reports as unexpected, for the given fixtures."""
+    by_base = {Path(p).stem: Path(repo) / p for p in fixture_paths}
+    current, added = None, 0
+    edits = {}
+    for m in UNEXPECTED.finditer(test_output):
+        if m.group(1):
+            current = m.group(1)
+            continue
+        if current not in by_base:
+            continue
+        edits.setdefault(current, []).append((m.group(2), int(m.group(3)), m.group(4).upper(), m.group(5).strip()))
+    for base, items in edits.items():
+        path = by_base[base]
+        lines = path.read_text().split("\n")
+        headers = {re.match(r"^-- (.+) --$", l).group(1): i for i, l in enumerate(lines) if re.match(r"^-- (.+) --$", l)}
+        for file, line, kind, msg in items:
+            if file not in headers:
+                continue
+            idx = headers[file] + line
+            if idx < len(lines) and msg not in lines[idx]:
+                lines[idx] = lines[idx].rstrip() + f" //~ {kind} {msg}"
+                added += 1
+        path.write_text("\n".join(lines))
+    return added
+
+
+def rc_update(repo, plan_changes, totals, base):
+    path = Path(repo) / RC_FILE
+    text = path.read_text()
+    added = [Path(c.path).stem for c in plan_changes if c.status == "A" and fixture_of(c.path) and fixture_of(c.path)[0] == "run"]
+    removed = [Path(c.path).stem for c in plan_changes if c.status == "D" and fixture_of(c.path) and fixture_of(c.path)[0] == "run"]
+    renamed = [(Path(c.old).stem, Path(c.path).stem) for c in plan_changes if c.status == "R" and fixture_of(c.path) and fixture_of(c.path)[0] == "run"]
+    m = re.search(r"(var addedAfterBaseline = map\[string\]bool\{\n)(.*?)(\n\})", text, re.S)
+    if not m:
+        raise SystemExit(f"cannot find addedAfterBaseline in {RC_FILE}")
+    body = m.group(2)
+    for old, new in renamed:
+        body = body.replace(f'"{old}.txtar":', f'"{new}.txtar":')
+    lines = [l for l in body.split("\n") if not any(f'"{r}.txtar":' in l for r in removed)]
+    for a in added:
+        if f'"{a}.txtar":' not in body:
+            lines.append(f'\t"{a}.txtar": true,')
+    text = text[: m.start(2)] + "\n".join(lines) + text[m.end(2):]
+    pm = re.search(r"(var pinnedRCCalls = map\[string\]int\{\n)(.*?)(\n\})", text, re.S)
+    old_pins = dict((k, int(v)) for k, v in re.findall(r'"(\w+)":\s*(\d+)', pm.group(2)))
+    new_body = re.sub(r'("(\w+)":\s*)(\d+)', lambda x: x.group(1) + str(totals.get(x.group(2), int(x.group(3)))), pm.group(2))
+    text = text[: pm.start(2)] + new_body + text[pm.end(2):]
+    path.write_text(text)
+    try:
+        sh(["gofmt", "-w", RC_FILE], repo)
+    except FileNotFoundError:
+        print("note: gofmt not found; run `gofmt -w " + RC_FILE + "`")
+    return old_pins, added, removed, renamed
+
+
+def regen(repo, base, args):
+    plan, chs = build_plan(repo, base, False, 0)
+    before = set(git(repo, "status", "--porcelain").splitlines())
+    targets = {}
+    skipped = []
+    manifest_needed = False
+    for c in chs:
+        fx = fixture_of(c.path)
+        if not fx or c.status == "D":
+            if fx and c.status == "D":
+                manifest_needed = True
+            continue
+        kind, b = fx
+        if c.status in "AR":
+            manifest_needed = True
+        if c.status == "M" and only_expect_changed(repo, base, c.path) and not args.force:
+            skipped.append(c.path)
+            continue
+        if c.status == "M" and kind == "sem" and header_changed(repo, base, c.path):
+            manifest_needed = True
+        key = ("sem-driver" if is_driver_stage(repo, c.path) else "sem-check") if kind == "sem" else kind
+        if key in UPDATE_TESTS:
+            targets.setdefault(key, set()).add(b)
+    steps = []
+    if manifest_needed:
+        steps.append(("manifest", {"UPDATE": "1"}, ["go", "test", "-count=1", "-vet=off", "-timeout", "30m", "-run", "^TestManifestFresh$", DRIVER]))
+    for key, bases in sorted(targets.items()):
+        pkg, test, fmt = UPDATE_TESTS[key]
+        steps.append((f"expect {key} ({len(bases)})", {"UPDATE": "1"}, ["go", "test", "-count=1", "-vet=off", "-timeout", "30m", "-run", level_pattern(test, fmt, bases), pkg]))
+    rc_needed = not args.no_rc and (any(fixture_of(c.path) and fixture_of(c.path)[0] == "run" for c in chs) or any(RC_INPUTS.match(c.path) for c in chs))
+    goldens = []
+    if not args.no_golden:
+        for rx, pkg, test in GOLDENS:
+            if any(re.match(rx, c.path) and not c.path.endswith("_test.go") for c in chs):
+                goldens.append((f"golden {test}", {"UPDATE": "1"}, ["go", "test", "-count=1", "-vet=off", "-timeout", "30m", "-run", f"^({test})$", pkg]))
+    for s in skipped:
+        print(f"# skipped {s}: only its expectation changed (an edited expectation is not regenerated; --force to override)")
+    if args.dry_run:
+        for name, env, argv in steps + goldens:
+            print(f"# {name}\n" + " ".join(f"{k}={v}" for k, v in env.items()) + " " + " ".join(argv))
+        if rc_needed:
+            print("# RC pins: KIGUMI_RC_RATCHET=loose go test -count=1 -v -run '^TestRCCallCounts$' " + DRIVER + ", then rewrite pinnedRCCalls and addedAfterBaseline")
+        return 0
+    annotatable = [c.path for c in chs if fixture_of(c.path) and fixture_of(c.path)[0] == "sem" and (c.status in "AR" or args.force)]
+    for name, env, argv in steps + goldens:
+        print(f"== {name}", flush=True)
+        p = sh(argv, repo, env)
+        out = p.stdout + p.stderr
+        if args.annotate and name.startswith("expect sem") and p.returncode != 0 and annotatable:
+            n = annotate(repo, annotatable, out)
+            print(f"  annotated {n} diagnostic(s) as //~ in new fixtures; rerunning")
+            p = sh(argv, repo, env)
+            out = p.stdout + p.stderr
+        print("\n".join(out.strip().splitlines()[-6:]))
+    if rc_needed:
+        print("== RC pins", flush=True)
+        p = sh(["go", "test", "-count=1", "-vet=off", "-v", "-timeout", "45m", "-run", "^TestRCCallCounts$", DRIVER], repo, {"KIGUMI_RC_RATCHET": "loose"})
+        m = re.search(r"totals: map\[([^\]]*)\]", p.stdout)
+        if not m:
+            print("could not read totals from TestRCCallCounts -v output:\n" + (p.stdout + p.stderr)[-1500:])
+        else:
+            totals = {k: int(v) for k, v in re.findall(r"(\w+):(\d+)", m.group(1))}
+            old, added, removed, renamed = rc_update(repo, chs, totals, base)
+            for k in sorted(old):
+                if old[k] != totals.get(k, old[k]):
+                    flag = "  <- rose; check this is intended" if k in ("rt_retain", "rt_release") and totals[k] > old[k] else ""
+                    print(f"  {k}: {old[k]} -> {totals[k]}{flag}")
+            print(f"  addedAfterBaseline: +{len(added)} -{len(removed)} renamed {len(renamed)}")
+            if not args.no_verify:
+                v = sh(["go", "test", "-count=1", "-vet=off", "-timeout", "45m", "-run", "^TestRCCallCounts$", DRIVER], repo)
+                print("  verify:", "ok" if v.returncode == 0 else "FAILED\n" + (v.stdout + v.stderr)[-1500:])
+    after = set(git(repo, "status", "--porcelain").splitlines())
+    allowed = {"testdata/manifest.json", RC_FILE} | {c.path for c in chs}
+    unexpected = [l for l in after - before if l[3:] not in allowed and not l[3:].startswith(("testdata/golden/", "internal/"))]
+    for l in unexpected:
+        print(f"WARNING: regen changed a path outside the diff: {l}")
+    print(git(repo, "diff", "--stat").rstrip())
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    ap.add_argument("--repo", default=None)
+    ap.add_argument("--base", default="HEAD")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("select", "run"):
+        sp = sub.add_parser(name)
+        sp.add_argument("--native", action="store_true", help="also run native-backend corpus tests (needs a C toolchain)")
+        sp.add_argument("--sample", type=int, default=24, help="fixtures per corpus to sample for compiler changes")
+        if name == "run":
+            sp.add_argument("--with-heavy", action="store_true", help="also run whole-corpus checks the diff requires")
+            sp.add_argument("--dry-run", action="store_true")
+    rp = sub.add_parser("regen")
+    rp.add_argument("--dry-run", action="store_true")
+    rp.add_argument("--no-rc", action="store_true")
+    rp.add_argument("--no-golden", action="store_true")
+    rp.add_argument("--no-verify", action="store_true")
+    rp.add_argument("--force", action="store_true", help="also regenerate fixtures whose only change is their expectation, and annotate modified ones")
+    rp.add_argument("--annotate", action="store_true", help="write //~ annotations for diagnostics the sem corpus reports as unexpected in added fixtures")
+    args = ap.parse_args()
+    repo = args.repo or git(os.getcwd(), "rev-parse", "--show-toplevel").strip()
+    if not (Path(repo) / "go.mod").read_text().startswith("module kigumi"):
+        sys.exit(f"{repo} is not the Kigumi compiler repository")
+    if args.cmd == "regen":
+        return regen(repo, args.base, args)
+    plan, _ = build_plan(repo, args.base, args.native, args.sample)
+    cmds = commands(repo, plan, args.native, getattr(args, "with_heavy", False))
+    if args.cmd == "select" or getattr(args, "dry_run", False):
+        print_plan(plan, cmds, args.native)
+        return 0
+    status = run_cmds(repo, cmds, args.native)
+    if plan.required and not args.with_heavy:
+        print("PARTIAL: not run: " + ", ".join(t for t, _ in plan.required) + " (whole-corpus checks; run on master or with --with-heavy)")
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

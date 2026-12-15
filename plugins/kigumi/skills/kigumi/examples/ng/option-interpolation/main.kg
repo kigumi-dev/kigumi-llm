@@ -1,0 +1,5 @@
+// expect: E407
+fn main() {
+    let x: Int? = Some(1)
+    print "${x}"
+}

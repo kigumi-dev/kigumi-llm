@@ -1,0 +1,6 @@
+import {Host} from std/os
+
+fn main(host: Host) -> Void! {
+    let args = host.args()
+    print "args: ${args.len()}"
+}

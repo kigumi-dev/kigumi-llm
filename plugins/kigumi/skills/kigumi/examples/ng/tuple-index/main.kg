@@ -1,0 +1,9 @@
+// expect: E2199
+fn pair() -> (Int, Int) {
+    (1, 2)
+}
+
+fn main() {
+    let p = pair()
+    print "${p.0}"
+}
